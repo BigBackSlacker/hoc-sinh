@@ -89,6 +89,19 @@
                 </button>
             </form>
 
+            <!-- Inline Auth Helper Box (for invalid-credential / unregistered email) -->
+            <div id="auth-helper-box" class="hidden mt-4 p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 space-y-2 animate-pop">
+                <p id="auth-helper-msg" class="font-semibold"></p>
+                <div class="flex flex-wrap gap-2">
+                    <button type="button" onclick="switchToRegisterWithEmail()" class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold transition">
+                        <i class="fa-solid fa-user-plus mr-1"></i> Tạo tài khoản với Email này
+                    </button>
+                    <button type="button" onclick="handleQuickTeacherLogin()" class="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white font-bold transition">
+                        <i class="fa-solid fa-bolt mr-1"></i> Đăng nhập nhanh ngay
+                    </button>
+                </div>
+            </div>
+
             <div class="relative my-6">
                 <div class="absolute inset-0 flex items-center"><div class="w-full border-t border-slate-200"></div></div>
                 <div class="relative flex justify-center text-xs uppercase"><span class="bg-white px-3 text-slate-400 font-medium">Hoặc truy cập nhanh</span></div>
@@ -269,11 +282,29 @@
             storageBucket: "hoc-sinh-d1db6.firebasestorage.app",
             messagingSenderId: "1063188040734",
             appId: "1:1063188040734:web:dd6807a303deb08e5a320f",
-            measurementId: "G-WW3L2GJ9BM"};
+            measurementId: "G-WW3L2GJ9BM"
+        };
 
         const app = initializeApp(firebaseConfig);
         const auth = getAuth(app);
         const db = getFirestore(app);
+
+        // =========================================================================
+        // QUY TẮC HÀNH VI & ĐIỂM SAO CHUẨN (+1 HÀNH VI TỐT / -1 HÀNH VI XẤU)
+        // =========================================================================
+        const DEFAULT_CATEGORIES = [
+            // Hành vi tốt (+1 sao)
+            { id: 'cat_good_1', name: 'Làm bài tập về nhà đầy đủ', defaultStars: 1, type: 'positive', icon: '📚' },
+            { id: 'cat_good_2', name: 'Điểm cao mini test', defaultStars: 1, type: 'positive', icon: '🎯' },
+            { id: 'cat_good_3', name: 'Tích cực phát biểu xây dựng bài', defaultStars: 1, type: 'positive', icon: '🙋‍♂️' },
+            { id: 'cat_good_4', name: 'Giúp đỡ bạn bè tiến bộ', defaultStars: 1, type: 'positive', icon: '🤝' },
+            // Hành vi xấu (-1 sao)
+            { id: 'cat_bad_1', name: 'Nói chuyện trong giờ', defaultStars: -1, type: 'negative', icon: '🗣️' },
+            { id: 'cat_bad_2', name: 'Chửi bậy', defaultStars: -1, type: 'negative', icon: '🤬' },
+            { id: 'cat_bad_3', name: 'Thiếu bài về nhà', defaultStars: -1, type: 'negative', icon: '📝' },
+            { id: 'cat_bad_4', name: 'Làm việc riêng trong giờ', defaultStars: -1, type: 'negative', icon: '📱' },
+            { id: 'cat_bad_5', name: 'Cho bạn chép bài / chép bài bạn', defaultStars: -1, type: 'negative', icon: '👀' }
+        ];
 
         // Central Reactive Application State
         window.appState = {
@@ -290,7 +321,8 @@
                 schoolName: 'Trường THCS & THPT EduStar',
                 currentSemester: 'Học kỳ 1',
                 currentAcademicYear: '2026-2027',
-                lastAutoBackup: null
+                lastAutoBackup: null,
+                ruleVersion: 'v2_plus1_minus1'
             },
             // UI filters
             selectedClassFilter: 'ALL',
@@ -302,17 +334,17 @@
             gradeChartInstance: null
         };
 
-        // Default Behaviour Categories
-        const DEFAULT_CATEGORIES = [
-            { id: 'cat_1', name: 'Tích cực phát biểu xây dựng bài', defaultStars: 2, type: 'positive', icon: '🙋‍♂️' },
-            { id: 'cat_2', name: 'Làm việc nhóm xuất sắc', defaultStars: 3, type: 'positive', icon: '🤝' },
-            { id: 'cat_3', name: 'Giúp đỡ bạn bè tiến bộ', defaultStars: 2, type: 'positive', icon: '💖' },
-            { id: 'cat_4', name: 'Hoàn thành đầy đủ bài tập về nhà', defaultStars: 1, type: 'positive', icon: '📚' },
-            { id: 'cat_5', name: 'Thành tích kiểm tra xuất sắc', defaultStars: 5, type: 'positive', icon: '🏆' },
-            { id: 'cat_6', name: 'Gây mất trật tự trong giờ học', defaultStars: -2, type: 'negative', icon: '🗣️' },
-            { id: 'cat_7', name: 'Chưa hoàn thành bài tập được giao', defaultStars: -1, type: 'negative', icon: '⚠️' },
-            { id: 'cat_8', name: 'Đi học muộn / Vi phạm nội quy', defaultStars: -2, type: 'negative', icon: '⏰' }
-        ];
+        // Helper để kiểm tra xem user đang dùng bộ quy tắc hành vi cũ hay chưa đồng bộ bộ mới
+        function isUsingLegacyCategories() {
+            const cats = window.appState.categories;
+            if (!cats || cats.length === 0) return false;
+            const hasNewRequired = cats.some(c =>
+                c.name.toLowerCase().includes('chửi bậy') ||
+                c.name.toLowerCase().includes('mini test') ||
+                c.name.toLowerCase().includes('chép bài')
+            );
+            return !hasNewRequired;
+        }
 
         // Firestore Path Helpers (Strict Rule 1: /artifacts/{appId}/users/{userId}/{collectionName})
         function userCollection(colName) {
@@ -340,6 +372,8 @@
             const loginBtn = document.getElementById('btn-tab-login');
             const regBtn = document.getElementById('btn-tab-register');
             const submitText = document.getElementById('auth-submit-text');
+            const helperBox = document.getElementById('auth-helper-box');
+            if (helperBox) helperBox.classList.add('hidden');
 
             if (mode === 'login') {
                 loginBtn.className = 'py-2 text-sm font-semibold rounded-lg bg-white text-indigo-600 shadow-sm transition';
@@ -352,11 +386,21 @@
             }
         };
 
+        window.switchToRegisterWithEmail = () => {
+            switchAuthTab('register');
+            const pwdInput = document.getElementById('auth-password');
+            if (pwdInput) pwdInput.focus();
+            showToast('Nhập mật khẩu (tối thiểu 6 ký tự) và bấm "Đăng ký Tài khoản Giáo viên".', 'info');
+        };
+
         window.handleEmailAuth = async (e) => {
             e.preventDefault();
             const email = document.getElementById('auth-email').value.trim();
             const password = document.getElementById('auth-password').value;
             const btn = document.getElementById('auth-submit-btn');
+            const helperBox = document.getElementById('auth-helper-box');
+            const helperMsg = document.getElementById('auth-helper-msg');
+            if (helperBox) helperBox.classList.add('hidden');
             btn.disabled = true;
 
             try {
@@ -368,12 +412,18 @@
                     showToast('Tạo tài khoản giáo viên thành công!', 'success');
                 }
             } catch (err) {
-                console.error("Auth error:", err);
-                let msg = 'Lỗi xác thực: ' + err.message;
-                if (err.code === 'auth/invalid-credential' || err.code === 'auth/wrong-password') {
-                    msg = 'Email hoặc mật khẩu không chính xác.';
+                let msg = 'Không thể xác thực: ' + err.message;
+                if (err.code === 'auth/invalid-credential' || err.code === 'auth/wrong-password' || err.code === 'auth/user-not-found') {
+                    msg = 'Email chưa được đăng ký tài khoản hoặc mật khẩu chưa đúng.';
+                    if (helperBox && helperMsg) {
+                        helperMsg.textContent = 'Email này chưa có tài khoản trên hệ thống hoặc sai mật khẩu. Bạn muốn tạo tài khoản mới hay vào nhanh?';
+                        helperBox.classList.remove('hidden');
+                    }
                 } else if (err.code === 'auth/email-already-in-use') {
                     msg = 'Email này đã được đăng ký. Vui lòng chuyển sang tab Đăng nhập.';
+                    switchAuthTab('login');
+                } else if (err.code === 'auth/weak-password') {
+                    msg = 'Mật khẩu quá yếu. Vui lòng nhập ít nhất 6 ký tự.';
                 } else if (err.code === 'auth/operation-not-allowed') {
                     msg = 'Đăng nhập Email/Password chưa bật trên dự án này. Vui lòng dùng nút "Đăng nhập nhanh".';
                 }
@@ -425,7 +475,6 @@
                 document.getElementById('teacher-display-name').textContent = user.email || 'Giáo viên (Cloud ID: ' + user.uid.slice(0, 6) + ')';
                 await initFirestoreSync();
             } else {
-                // Auto-login if custom token is provided by environment
                 if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token && !window._triedAutoToken) {
                     window._triedAutoToken = true;
                     try {
@@ -460,11 +509,15 @@
                 }
             }, (err) => console.error("Settings sync error:", err)));
 
-            // Listen to Categories
+            // Listen to Categories (sorted: positive first, then negative)
             unsubscribers.push(onSnapshot(userCollection('categories'), (snap) => {
                 const cats = [];
                 snap.forEach(d => cats.push({ id: d.id, ...d.data() }));
-                window.appState.categories = cats.length > 0 ? cats : DEFAULT_CATEGORIES;
+                const list = cats.length > 0 ? cats : DEFAULT_CATEGORIES;
+                window.appState.categories = list.sort((a, b) => {
+                    if (b.defaultStars !== a.defaultStars) return b.defaultStars - a.defaultStars;
+                    return (a.name || '').localeCompare(b.name || '');
+                });
                 renderCurrentView();
             }, (err) => console.error("Categories sync error:", err)));
 
@@ -520,10 +573,11 @@
                 currentSemester: 'Học kỳ 1',
                 currentAcademicYear: '2026-2027',
                 lastAutoBackup: now,
-                hasSampleData: true
+                hasSampleData: true,
+                ruleVersion: 'v2_plus1_minus1'
             });
 
-            // 2. Categories
+            // 2. Categories (+1 / -1 Standard)
             DEFAULT_CATEGORIES.forEach(cat => {
                 batch.set(userDoc('categories', cat.id), cat);
             });
@@ -566,16 +620,16 @@
                 batch.set(userDoc('students', s.id), { ...s, archived: false, createdAt: now });
             });
 
-            // 5. Sample Star Transactions
+            // 5. Sample Star Transactions (theo quy tắc mới +1 / -1)
             const sampleStars = [
-                { id: 'tx_1', studentId: 'stu_01', classId: class1Id, amount: 5, categoryId: 'cat_5', categoryName: 'Thành tích kiểm tra xuất sắc', reason: 'Đạt điểm 10 bài kiểm tra 15 phút', timestamp: new Date(Date.now() - 86400000 * 3).toISOString(), reversed: false },
-                { id: 'tx_2', studentId: 'stu_01', classId: class1Id, amount: 3, categoryId: 'cat_2', categoryName: 'Làm việc nhóm xuất sắc', reason: 'Nhóm trưởng điều phối tốt', timestamp: new Date(Date.now() - 86400000 * 1).toISOString(), reversed: false },
-                { id: 'tx_3', studentId: 'stu_02', classId: class1Id, amount: 2, categoryId: 'cat_1', categoryName: 'Tích cực phát biểu xây dựng bài', reason: 'Giải bài tập nâng cao trên bảng', timestamp: new Date(Date.now() - 86400000 * 2).toISOString(), reversed: false },
-                { id: 'tx_4', studentId: 'stu_03', classId: class1Id, amount: 4, categoryId: 'cat_3', categoryName: 'Giúp đỡ bạn bè tiến bộ', reason: 'Kèm bạn học yếu giờ truy bài', timestamp: new Date(Date.now() - 3600000 * 5).toISOString(), reversed: false },
-                { id: 'tx_5', studentId: 'stu_04', classId: class1Id, amount: -2, categoryId: 'cat_6', categoryName: 'Gây mất trật tự trong giờ học', reason: 'Nói chuyện riêng trong giờ giảng', timestamp: new Date(Date.now() - 3600000 * 2).toISOString(), reversed: false },
-                { id: 'tx_6', studentId: 'stu_07', classId: class2Id, amount: 5, categoryId: 'cat_5', categoryName: 'Thành tích kiểm tra xuất sắc', reason: 'Nhất tuần thi đua lớp 7B2', timestamp: new Date(Date.now() - 86400000 * 1).toISOString(), reversed: false },
-                { id: 'tx_7', studentId: 'stu_08', classId: class2Id, amount: -1, categoryId: 'cat_7', categoryName: 'Chưa hoàn thành bài tập được giao', reason: 'Thiếu bài tập Toán', timestamp: new Date(Date.now() - 3600000 * 4).toISOString(), reversed: false },
-                { id: 'tx_8', studentId: 'stu_09', classId: class2Id, amount: 3, categoryId: 'cat_1', categoryName: 'Tích cực phát biểu xây dựng bài', reason: 'Phát biểu 3 lần trong tiết', timestamp: new Date(Date.now() - 3600000 * 1).toISOString(), reversed: false }
+                { id: 'tx_1', studentId: 'stu_01', classId: class1Id, amount: 1, categoryId: 'cat_good_2', categoryName: 'Điểm cao mini test', reason: 'Đạt 10 điểm mini test đầu giờ', timestamp: new Date(Date.now() - 86400000 * 3).toISOString(), reversed: false },
+                { id: 'tx_2', studentId: 'stu_01', classId: class1Id, amount: 1, categoryId: 'cat_good_1', categoryName: 'Làm bài tập về nhà đầy đủ', reason: 'Trình bày sạch đẹp, đủ bài', timestamp: new Date(Date.now() - 86400000 * 1).toISOString(), reversed: false },
+                { id: 'tx_3', studentId: 'stu_02', classId: class1Id, amount: 1, categoryId: 'cat_good_3', categoryName: 'Tích cực phát biểu xây dựng bài', reason: 'Giải bài tập nâng cao trên bảng', timestamp: new Date(Date.now() - 86400000 * 2).toISOString(), reversed: false },
+                { id: 'tx_4', studentId: 'stu_03', classId: class1Id, amount: 1, categoryId: 'cat_good_4', categoryName: 'Giúp đỡ bạn bè tiến bộ', reason: 'Kèm bạn học yếu giờ truy bài', timestamp: new Date(Date.now() - 3600000 * 5).toISOString(), reversed: false },
+                { id: 'tx_5', studentId: 'stu_04', classId: class1Id, amount: -1, categoryId: 'cat_bad_1', categoryName: 'Nói chuyện trong giờ', reason: 'Mất trật tự khi giáo viên giảng bài', timestamp: new Date(Date.now() - 3600000 * 2).toISOString(), reversed: false },
+                { id: 'tx_6', studentId: 'stu_07', classId: class2Id, amount: 1, categoryId: 'cat_good_2', categoryName: 'Điểm cao mini test', reason: 'Đứng đầu mini test từ vựng', timestamp: new Date(Date.now() - 86400000 * 1).toISOString(), reversed: false },
+                { id: 'tx_7', studentId: 'stu_08', classId: class2Id, amount: -1, categoryId: 'cat_bad_3', categoryName: 'Thiếu bài về nhà', reason: 'Chưa hoàn thành phiếu bài tập', timestamp: new Date(Date.now() - 3600000 * 4).toISOString(), reversed: false },
+                { id: 'tx_8', studentId: 'stu_09', classId: class2Id, amount: 1, categoryId: 'cat_good_1', categoryName: 'Làm bài tập về nhà đầy đủ', reason: 'Hoàn thành xuất sắc BTVN', timestamp: new Date(Date.now() - 3600000 * 1).toISOString(), reversed: false }
             ];
             sampleStars.forEach(tx => batch.set(userDoc('starTransactions', tx.id), tx));
 
@@ -610,8 +664,6 @@
             return cls ? cls.name : 'Chưa phân lớp';
         }
 
-        // Calculate student star stats (respecting audit reversals: reversed transactions don't count towards net balance, or reversal tx offsets them)
-        // Design: When a transaction is reversed, we mark `reversed: true` on the original AND create an explicit `isAuditReversal: true` transaction with opposite amount so the audit trail is 100% preserved and math balances cleanly!
         function getStudentStarStats(studentId) {
             const txs = window.appState.starTransactions.filter(t => t.studentId === studentId);
             let earned = 0;
@@ -627,7 +679,6 @@
         function getStudentGradeStats(studentId) {
             const stuGrades = window.appState.grades.filter(g => g.studentId === studentId);
             if (stuGrades.length === 0) return { avg: null, count: 0, grades: [] };
-            // Normalize to 10-point scale
             const totalNormalized = stuGrades.reduce((sum, g) => sum + ((g.score / (g.maxScore || 10)) * 10), 0);
             const avg = +(totalNormalized / stuGrades.length).toFixed(2);
             return { avg, count: stuGrades.length, grades: stuGrades };
@@ -635,10 +686,10 @@
 
         function getStudentBadges(starStats, gradeStats) {
             const badges = [];
-            if (starStats.balance >= 50) badges.push({ label: 'Siêu Sao Kim Cương', icon: '💎', color: 'bg-cyan-100 text-cyan-800 border-cyan-200' });
-            else if (starStats.balance >= 25) badges.push({ label: 'Ngôi Sao Vàng', icon: '🌟', color: 'bg-amber-100 text-amber-800 border-amber-200' });
-            else if (starStats.balance >= 10) badges.push({ label: 'Chiến Binh Chăm Chỉ', icon: '🏅', color: 'bg-emerald-100 text-emerald-800 border-emerald-200' });
-            else if (starStats.balance >= 5) badges.push({ label: 'Khởi Đầu Tích Cực', icon: '🌱', color: 'bg-lime-100 text-lime-800 border-lime-200' });
+            if (starStats.balance >= 30) badges.push({ label: 'Siêu Sao Kim Cương', icon: '💎', color: 'bg-cyan-100 text-cyan-800 border-cyan-200' });
+            else if (starStats.balance >= 15) badges.push({ label: 'Ngôi Sao Vàng', icon: '🌟', color: 'bg-amber-100 text-amber-800 border-amber-200' });
+            else if (starStats.balance >= 7) badges.push({ label: 'Chiến Binh Chăm Chỉ', icon: '🏅', color: 'bg-emerald-100 text-emerald-800 border-emerald-200' });
+            else if (starStats.balance >= 3) badges.push({ label: 'Khởi Đầu Tích Cực', icon: '🌱', color: 'bg-lime-100 text-lime-800 border-lime-200' });
 
             if (gradeStats.avg !== null && gradeStats.avg >= 9.0) {
                 badges.push({ label: 'Học Bá Xuất Sắc', icon: '🎓', color: 'bg-indigo-100 text-indigo-800 border-indigo-200' });
@@ -672,7 +723,6 @@
         // =========================================================================
         window.navigate = (viewName) => {
             window.appState.currentView = viewName;
-            // Close sidebar on mobile
             const sidebar = document.getElementById('sidebar');
             const overlay = document.getElementById('sidebar-overlay');
             if (!sidebar.classList.contains('-translate-x-full') && window.innerWidth < 1024) {
@@ -680,7 +730,6 @@
                 overlay.classList.add('hidden');
             }
 
-            // Update active nav styling
             document.querySelectorAll('.nav-btn').forEach(btn => {
                 if (btn.dataset.nav === viewName) {
                     btn.classList.add('tab-active');
@@ -695,7 +744,7 @@
                 dashboard: ['Tổng quan Giảng dạy', 'Theo dõi tình hình học tập, rèn luyện và thi đua sao của các lớp'],
                 classes: ['Quản lý Lớp học', 'Tạo lớp, phân chia học sinh và theo dõi thống kê từng lớp độc lập'],
                 students: ['Hồ sơ & Điểm Học sinh', 'Quản lý thông tin cá nhân, bảng điểm nhiều học kỳ và lịch sử rèn luyện'],
-                stars: ['Hệ thống Theo dõi Sao', 'Thưởng/trừ sao cá nhân, nhóm hoặc cả lớp kèm nhật ký đối soát minh bạch'],
+                stars: ['Hệ thống Theo dõi Sao & Hành vi', 'Quy tắc chuẩn: Hành vi tốt (+1 sao), Hành vi xấu (-1 sao) và tùy chỉnh linh hoạt'],
                 leaderboard: ['Bảng xếp hạng Thi đua', 'Vinh danh những học sinh có thành tích sao tích lũy cao nhất'],
                 excel: ['Nhập & Xuất Dữ liệu Excel', 'Import danh sách học sinh, bảng điểm từ file .xlsx và xuất báo cáo chuyên nghiệp'],
                 backup: ['Sao lưu, Khôi phục & Cài đặt', 'Bảo vệ dữ liệu an toàn trên Cloud, tải bản sao lưu và tùy chỉnh danh mục hành vi']
@@ -756,7 +805,6 @@
             }
         };
 
-        // Close modal on outside click
         document.getElementById('modal-backdrop').addEventListener('click', (e) => {
             if (e.target.id === 'modal-backdrop') closeModal();
         });
@@ -793,25 +841,21 @@
                 else if (t.amount < 0) totalDeducted += Math.abs(t.amount);
             });
 
-            // Average academic performance across all grades
             const allGrades = window.appState.grades;
             const overallAvg = allGrades.length > 0
                 ? (allGrades.reduce((sum, g) => sum + ((g.score / (g.maxScore || 10)) * 10), 0) / allGrades.length).toFixed(2)
                 : 'Chưa có';
 
-            // Enrich students with stats
             const enrichedStudents = activeStudents.map(s => ({
                 ...s,
                 starStats: getStudentStarStats(s.id),
                 gradeStats: getStudentGradeStats(s.id)
             }));
 
-            // Top performing students by stars
             const topStudents = [...enrichedStudents]
                 .sort((a, b) => b.starStats.balance - a.starStats.balance)
                 .slice(0, 5);
 
-            // Students needing attention (negative/0 stars OR avg score < 6.0)
             const attentionStudents = enrichedStudents.filter(s =>
                 s.starStats.balance < 0 || (s.gradeStats.avg !== null && s.gradeStats.avg < 6.0)
             );
@@ -820,6 +864,21 @@
             const recentGrades = window.appState.grades.slice(0, 5);
 
             container.innerHTML = `
+                <!-- Legacy Categories Migration Prompt if needed -->
+                ${isUsingLegacyCategories() ? `
+                <div class="bg-amber-50 border border-amber-200 rounded-2xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+                    <div class="flex items-center gap-3">
+                        <span class="w-10 h-10 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0"><i class="fa-solid fa-rotate"></i></span>
+                        <div>
+                            <h4 class="text-sm font-bold text-amber-950">Cập nhật Bộ Quy Tắc Hành Vi Mới (+1 / -1)</h4>
+                            <p class="text-xs text-amber-800">Hệ thống đã có bộ tiêu chí mới: Hành vi tốt (+1), Hành vi xấu (-1: Nói chuyện, chửi bậy, thiếu BTVN, làm việc riêng, chép bài...).</p>
+                        </div>
+                    </div>
+                    <button onclick="resetToDefaultCategories()" class="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold shrink-0 shadow-sm transition">
+                        <i class="fa-solid fa-check mr-1"></i> Cập nhật Ngay
+                    </button>
+                </div>` : ''}
+
                 <!-- Sample Data Banner if applicable -->
                 ${window.appState.settings.hasSampleData ? `
                 <div class="bg-indigo-50 border border-indigo-200 rounded-2xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
@@ -866,7 +925,7 @@
                     <div class="bg-white p-5 rounded-2xl border border-slate-100 shadow-sm hover:shadow-md transition">
                         <div class="flex items-center justify-between">
                             <div>
-                                <p class="text-xs font-semibold text-slate-400 uppercase tracking-wider">Thi đua Sao</p>
+                                <p class="text-xs font-semibold text-slate-400 uppercase tracking-wider">Thi đua Sao (+1 / -1)</p>
                                 <div class="flex items-baseline gap-2 mt-1">
                                     <h3 class="text-3xl font-extrabold text-amber-500">+${totalAwarded}</h3>
                                     <span class="text-sm font-bold text-rose-500">-${totalDeducted}</span>
@@ -1401,7 +1460,6 @@
             const avatarInput = document.querySelector('input[name="stu-avatar"]:checked');
             const avatar = avatarInput ? avatarInput.value : '🎓';
 
-            // Duplicate check
             const dup = window.appState.students.find(s => !s.archived && s.studentCode.toLowerCase() === studentCode.toLowerCase() && s.id !== studentId);
             if (dup) {
                 showToast(`Mã học sinh "${studentCode}" đã tồn tại (${dup.fullName})!`, 'error');
@@ -1424,7 +1482,6 @@
             }
         };
 
-        // Transfer Student Between Classes (preserving all historical stars and grades)
         window.openTransferStudentModal = (studentId) => {
             const stu = window.appState.students.find(s => s.id === studentId);
             const activeClasses = getActiveClasses();
@@ -1476,7 +1533,7 @@
             }
         };
 
-        // Detailed Individual Student Profile Modal (Personal + Behaviour + Academic + Chart)
+        // Detailed Individual Student Profile Modal
         window.openStudentProfile = (studentId) => {
             const stu = window.appState.students.find(s => s.id === studentId);
             if (!stu) return;
@@ -1602,7 +1659,6 @@
                 </div>
             `, 'max-w-3xl');
 
-            // Render Chart.js progress line if grades exist
             if (grades.length > 0) {
                 setTimeout(() => {
                     const ctx = document.getElementById('student-grade-chart');
@@ -1689,7 +1745,7 @@
                             </div>
                             <div>
                                 <label class="block text-xs font-bold text-slate-600 uppercase mb-1">Tên bài kiểm tra *</label>
-                                <input type="text" id="gr-title" required placeholder="VD: Kiểm tra 15p, Giữa kỳ 1..."
+                                <input type="text" id="gr-title" required placeholder="VD: Mini test, Kiểm tra 15p..."
                                     class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm">
                             </div>
                         </div>
@@ -1763,8 +1819,29 @@
         };
 
         // =========================================================================
-        // MODULE D: STAR TRACKING SYSTEM & AUDIT REVERSAL (THEO DÕI SAO)
+        // MODULE D: STAR TRACKING SYSTEM & CUSTOM BEHAVIOUR MANAGER
         // =========================================================================
+        function buildCategorySelectOptions(categories) {
+            const positiveCats = categories.filter(c => c.defaultStars > 0);
+            const negativeCats = categories.filter(c => c.defaultStars < 0);
+            let html = '';
+            if (positiveCats.length > 0) {
+                html += `<optgroup label="✅ HÀNH VI TỐT (Mặc định +1 sao)">`;
+                positiveCats.forEach(c => {
+                    html += `<option value="${c.id}">${c.icon || '⭐'} ${escapeHtml(c.name)} (+${c.defaultStars} sao)</option>`;
+                });
+                html += `</optgroup>`;
+            }
+            if (negativeCats.length > 0) {
+                html += `<optgroup label="⚠️ HÀNH VI XẤU (Mặc định -1 sao)">`;
+                negativeCats.forEach(c => {
+                    html += `<option value="${c.id}">${c.icon || '⚠️'} ${escapeHtml(c.name)} (${c.defaultStars} sao)</option>`;
+                });
+                html += `</optgroup>`;
+            }
+            return html;
+        }
+
         function renderStars(container) {
             const activeClasses = getActiveClasses();
             const activeStudents = getActiveStudents();
@@ -1776,15 +1853,36 @@
             const recentTxs = window.appState.starTransactions.slice(0, 40);
 
             container.innerHTML = `
+                <!-- Rule & Customize Action Banner -->
+                <div class="bg-white p-4 rounded-2xl border border-slate-100 shadow-sm flex flex-col md:flex-row items-start md:items-center justify-between gap-3">
+                    <div class="flex flex-wrap items-center gap-2 text-xs">
+                        <span class="px-3 py-1.5 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200 font-extrabold">
+                            <i class="fa-solid fa-circle-plus mr-1"></i> Hành vi tốt: +1 sao
+                        </span>
+                        <span class="px-3 py-1.5 rounded-xl bg-rose-50 text-rose-700 border border-rose-200 font-extrabold">
+                            <i class="fa-solid fa-circle-minus mr-1"></i> Hành vi xấu: -1 sao
+                        </span>
+                        <span class="text-slate-500 hidden sm:inline">• Bạn có thể tự thêm/sửa hành vi & mức sao riêng bất cứ lúc nào.</span>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2">
+                        <button onclick="openManageCategoriesModal()" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-sm transition flex items-center gap-1.5">
+                            <i class="fa-solid fa-sliders"></i> Tùy chỉnh / Thêm Hành vi
+                        </button>
+                        <button onclick="openAwardClassModal()" class="px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-bold transition flex items-center gap-1.5">
+                            <i class="fa-solid fa-users"></i> Thưởng / Trừ Cả Lớp
+                        </button>
+                    </div>
+                </div>
+
                 <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
                     <!-- Left: Batch / Class / Individual Star Awarding Panel -->
                     <div class="lg:col-span-5 bg-white rounded-2xl border border-slate-100 shadow-sm p-6 space-y-5 self-start">
                         <div class="flex items-center justify-between border-b border-slate-100 pb-3">
                             <h3 class="font-extrabold text-slate-900 flex items-center gap-2">
-                                <i class="fa-solid fa-wand-sparkles text-amber-500"></i> Thưởng / Trừ Sao Nhanh
+                                <i class="fa-solid fa-wand-sparkles text-amber-500"></i> Ghi nhận Hành vi & Sao
                             </h3>
-                            <button onclick="openAwardClassModal()" class="text-xs font-bold text-indigo-600 hover:underline">
-                                Thưởng cả lớp &rarr;
+                            <button onclick="openAddCategoryModal()" class="text-xs font-bold text-indigo-600 hover:underline">
+                                + Thêm hành vi mới
                             </button>
                         </div>
 
@@ -1818,25 +1916,42 @@
                             </div>
                         </div>
 
-                        <!-- Step 2: Category & Custom Star Value -->
+                        <!-- Step 2: Category & Quick Chip Selector -->
                         <div>
-                            <label class="block text-xs font-bold text-slate-600 uppercase mb-1.5">2. Danh mục Hành vi</label>
-                            <select id="star-panel-category" onchange="syncPanelCategoryStars(this.value)" class="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm bg-white">
-                                ${categories.map(c => `
-                                    <option value="${c.id}">${c.icon || '⭐'} ${escapeHtml(c.name)} (${c.defaultStars > 0 ? '+' + c.defaultStars : c.defaultStars} sao)</option>
-                                `).join('')}
+                            <div class="flex items-center justify-between mb-1.5">
+                                <label class="block text-xs font-bold text-slate-600 uppercase">2. Chọn Danh mục Hành vi</label>
+                                <button type="button" onclick="openManageCategoriesModal()" class="text-[11px] font-semibold text-indigo-600 hover:underline">
+                                    Sửa danh sách
+                                </button>
+                            </div>
+                            <select id="star-panel-category" onchange="syncPanelCategoryStars(this.value)" class="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm bg-white font-medium">
+                                ${buildCategorySelectOptions(categories)}
                             </select>
+
+                            <!-- Quick One-Tap Chips for common behaviours -->
+                            <div class="mt-2.5 flex flex-wrap gap-1.5 max-h-28 overflow-y-auto pr-0.5">
+                                ${categories.map(c => `
+                                    <button type="button" onclick="pickPanelCategoryChip('${c.id}', ${c.defaultStars})"
+                                        class="text-[11px] px-2.5 py-1 rounded-lg border font-semibold transition flex items-center gap-1 ${c.defaultStars >= 0
+                                            ? 'bg-emerald-50/80 hover:bg-emerald-100 text-emerald-800 border-emerald-200'
+                                            : 'bg-rose-50/80 hover:bg-rose-100 text-rose-800 border-rose-200'}">
+                                        <span>${c.icon || '⭐'}</span>
+                                        <span class="truncate max-w-[150px]">${escapeHtml(c.name)}</span>
+                                        <span class="font-extrabold">(${c.defaultStars > 0 ? '+' + c.defaultStars : c.defaultStars})</span>
+                                    </button>
+                                `).join('')}
+                            </div>
                         </div>
 
                         <div class="grid grid-cols-3 gap-3">
                             <div>
                                 <label class="block text-xs font-bold text-slate-600 uppercase mb-1">Số Sao (+/-)</label>
-                                <input type="number" id="star-panel-amount" value="${categories[0]?.defaultStars || 1}"
+                                <input type="number" id="star-panel-amount" value="${categories[0]?.defaultStars ?? 1}"
                                     class="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm font-extrabold text-center text-amber-600">
                             </div>
                             <div class="col-span-2">
-                                <label class="block text-xs font-bold text-slate-600 uppercase mb-1">Lý do / Ghi chú</label>
-                                <input type="text" id="star-panel-reason" placeholder="VD: Trả lời đúng câu hỏi khó..."
+                                <label class="block text-xs font-bold text-slate-600 uppercase mb-1">Lý do / Ghi chú thêm</label>
+                                <input type="text" id="star-panel-reason" placeholder="VD: Tiết Toán sáng thứ 2..."
                                     class="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm">
                             </div>
                         </div>
@@ -1890,6 +2005,13 @@
                 </div>
             `;
         }
+
+        window.pickPanelCategoryChip = (catId, stars) => {
+            const sel = document.getElementById('star-panel-category');
+            const amt = document.getElementById('star-panel-amount');
+            if (sel) sel.value = catId;
+            if (amt) amt.value = stars;
+        };
 
         window.toggleSelectStudent = (id) => {
             if (window.appState.selectedStudentIds.has(id)) window.appState.selectedStudentIds.delete(id);
@@ -1956,7 +2078,7 @@
             }
         };
 
-        // Quick Single-Student Star Modal (accessible from Top Bar, Dashboard, Student List, Profile)
+        // Quick Single-Student Star Modal
         window.openQuickStarModal = (preselectedStudentId = null) => {
             const activeStudents = getActiveStudents();
             if (activeStudents.length === 0) {
@@ -1982,18 +2104,19 @@
                             </select>
                         </div>
                         <div>
-                            <label class="block text-xs font-bold text-slate-600 uppercase mb-1">Danh mục Hành vi</label>
-                            <select id="qstar-cat" onchange="document.getElementById('qstar-amount').value = window.appState.categories.find(c=>c.id===this.value)?.defaultStars || 1"
+                            <div class="flex items-center justify-between mb-1">
+                                <label class="block text-xs font-bold text-slate-600 uppercase">Danh mục Hành vi</label>
+                                <button type="button" onclick="openAddCategoryModal()" class="text-xs font-bold text-indigo-600 hover:underline">+ Thêm hành vi mới</button>
+                            </div>
+                            <select id="qstar-cat" onchange="document.getElementById('qstar-amount').value = window.appState.categories.find(c=>c.id===this.value)?.defaultStars ?? 1"
                                 class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm bg-white">
-                                ${categories.map(c => `
-                                    <option value="${c.id}">${c.icon || '⭐'} ${escapeHtml(c.name)} (${c.defaultStars > 0 ? '+' + c.defaultStars : c.defaultStars} sao)</option>
-                                `).join('')}
+                                ${buildCategorySelectOptions(categories)}
                             </select>
                         </div>
                         <div class="grid grid-cols-3 gap-3">
                             <div>
                                 <label class="block text-xs font-bold text-slate-600 uppercase mb-1">Số Sao (+/-)</label>
-                                <input type="number" id="qstar-amount" required value="${categories[0]?.defaultStars || 2}"
+                                <input type="number" id="qstar-amount" required value="${categories[0]?.defaultStars ?? 1}"
                                     class="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm font-extrabold text-center text-amber-600">
                             </div>
                             <div class="col-span-2">
@@ -2069,21 +2192,21 @@
                             </select>
                         </div>
                         <div>
-                            <label class="block text-xs font-bold text-slate-600 uppercase mb-1">Danh mục</label>
-                            <select id="cstar-cat" onchange="document.getElementById('cstar-amount').value = window.appState.categories.find(c=>c.id===this.value)?.defaultStars || 2"
+                            <label class="block text-xs font-bold text-slate-600 uppercase mb-1">Danh mục Hành vi</label>
+                            <select id="cstar-cat" onchange="document.getElementById('cstar-amount').value = window.appState.categories.find(c=>c.id===this.value)?.defaultStars ?? 1"
                                 class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm bg-white">
-                                ${categories.map(c => `<option value="${c.id}">${c.icon || '⭐'} ${escapeHtml(c.name)} (${c.defaultStars > 0 ? '+' + c.defaultStars : c.defaultStars})</option>`).join('')}
+                                ${buildCategorySelectOptions(categories)}
                             </select>
                         </div>
                         <div class="grid grid-cols-3 gap-3">
                             <div>
                                 <label class="block text-xs font-bold text-slate-600 uppercase mb-1">Số Sao</label>
-                                <input type="number" id="cstar-amount" required value="${categories[0]?.defaultStars || 2}"
+                                <input type="number" id="cstar-amount" required value="${categories[0]?.defaultStars ?? 1}"
                                     class="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm font-extrabold text-center text-amber-600">
                             </div>
                             <div class="col-span-2">
                                 <label class="block text-xs font-bold text-slate-600 uppercase mb-1">Lý do chung cho cả lớp</label>
-                                <input type="text" id="cstar-reason" required placeholder="VD: Tiết học tốt, cả lớp hăng hái phát biểu"
+                                <input type="text" id="cstar-reason" required placeholder="VD: Cả lớp hoàn thành tốt bài tập về nhà"
                                     class="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm">
                             </div>
                         </div>
@@ -2169,9 +2292,7 @@
             try {
                 const batch = writeBatch(db);
                 const now = new Date().toISOString();
-                // 1. Mark original as reversed
                 batch.update(userDoc('starTransactions', tx.id), { reversed: true, reversedAt: now });
-                // 2. Insert explicit audit reversal entry
                 const revRef = doc(userCollection('starTransactions'));
                 batch.set(revRef, {
                     studentId: tx.studentId,
@@ -2190,6 +2311,227 @@
                 closeModal();
             } catch (err) {
                 showToast('Lỗi hoàn tác: ' + err.message, 'error');
+            }
+        };
+
+        // =========================================================================
+        // CUSTOM BEHAVIOUR CATEGORIES MANAGEMENT (THÊM / SỬA / XÓA / KHÔI PHỤC)
+        // =========================================================================
+        window.openManageCategoriesModal = () => {
+            const categories = window.appState.categories.length > 0 ? window.appState.categories : DEFAULT_CATEGORIES;
+            const goodCats = categories.filter(c => c.defaultStars > 0);
+            const badCats = categories.filter(c => c.defaultStars < 0);
+
+            openModal(`
+                <div class="p-6 space-y-5">
+                    <div class="flex items-center justify-between pb-3 border-b border-slate-100">
+                        <div>
+                            <h3 class="text-lg font-extrabold text-slate-900">Tùy chỉnh Danh mục Hành vi & Điểm Sao</h3>
+                            <p class="text-xs text-slate-500">Thêm hành vi mới, chỉnh sửa điểm cộng/trừ hoặc khôi phục bộ chuẩn (+1 / -1)</p>
+                        </div>
+                        <button onclick="closeModal()" class="text-slate-400 hover:text-slate-600"><i class="fa-solid fa-xmark text-xl"></i></button>
+                    </div>
+
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <button onclick="openAddCategoryModal()" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-sm transition flex items-center gap-1.5">
+                            <i class="fa-solid fa-plus"></i> Thêm Hành vi Mới
+                        </button>
+                        <button onclick="resetToDefaultCategories()" class="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-amber-50 text-slate-700 hover:text-amber-800 border border-slate-200 text-xs font-bold transition flex items-center gap-1.5">
+                            <i class="fa-solid fa-rotate-left"></i> Khôi phục Bộ Chuẩn (+1 / -1)
+                        </button>
+                    </div>
+
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4 max-h-[55vh] overflow-y-auto pr-1">
+                        <!-- Positive Behaviours -->
+                        <div class="bg-emerald-50/50 rounded-2xl p-4 border border-emerald-100 space-y-2.5">
+                            <h4 class="text-xs font-extrabold text-emerald-800 uppercase flex items-center justify-between">
+                                <span>✅ Hành vi tốt (${goodCats.length})</span>
+                                <span>Mặc định +1</span>
+                            </h4>
+                            ${goodCats.length === 0 ? `<p class="text-xs text-slate-400 py-4 text-center">Chưa có hành vi tốt nào.</p>` : goodCats.map(c => `
+                                <div class="flex items-center justify-between p-2.5 rounded-xl bg-white border border-emerald-100 text-xs shadow-sm">
+                                    <div class="flex items-center gap-2 min-w-0 pr-2">
+                                        <span class="text-base shrink-0">${c.icon || '⭐'}</span>
+                                        <span class="font-bold text-slate-800 truncate">${escapeHtml(c.name)}</span>
+                                    </div>
+                                    <div class="flex items-center gap-1.5 shrink-0">
+                                        <span class="px-2 py-0.5 rounded bg-emerald-100 text-emerald-700 font-extrabold">+${c.defaultStars}</span>
+                                        <button onclick="openAddCategoryModal('${c.id}')" title="Sửa" class="p-1.5 rounded-lg text-slate-400 hover:text-indigo-600 hover:bg-slate-100"><i class="fa-solid fa-pen"></i></button>
+                                        <button onclick="deleteCategory('${c.id}', true)" title="Xóa" class="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"><i class="fa-solid fa-trash"></i></button>
+                                    </div>
+                                </div>
+                            `).join('')}
+                        </div>
+
+                        <!-- Negative Behaviours -->
+                        <div class="bg-rose-50/50 rounded-2xl p-4 border border-rose-100 space-y-2.5">
+                            <h4 class="text-xs font-extrabold text-rose-800 uppercase flex items-center justify-between">
+                                <span>⚠️ Hành vi xấu (${badCats.length})</span>
+                                <span>Mặc định -1</span>
+                            </h4>
+                            ${badCats.length === 0 ? `<p class="text-xs text-slate-400 py-4 text-center">Chưa có hành vi xấu nào.</p>` : badCats.map(c => `
+                                <div class="flex items-center justify-between p-2.5 rounded-xl bg-white border border-rose-100 text-xs shadow-sm">
+                                    <div class="flex items-center gap-2 min-w-0 pr-2">
+                                        <span class="text-base shrink-0">${c.icon || '⚠️'}</span>
+                                        <span class="font-bold text-slate-800 truncate">${escapeHtml(c.name)}</span>
+                                    </div>
+                                    <div class="flex items-center gap-1.5 shrink-0">
+                                        <span class="px-2 py-0.5 rounded bg-rose-100 text-rose-700 font-extrabold">${c.defaultStars}</span>
+                                        <button onclick="openAddCategoryModal('${c.id}')" title="Sửa" class="p-1.5 rounded-lg text-slate-400 hover:text-indigo-600 hover:bg-slate-100"><i class="fa-solid fa-pen"></i></button>
+                                        <button onclick="deleteCategory('${c.id}', true)" title="Xóa" class="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"><i class="fa-solid fa-trash"></i></button>
+                                    </div>
+                                </div>
+                            `).join('')}
+                        </div>
+                    </div>
+
+                    <div class="flex justify-end pt-3 border-t border-slate-100">
+                        <button onclick="closeModal()" class="px-5 py-2 rounded-xl bg-slate-800 text-white text-xs font-bold">Xong</button>
+                    </div>
+                </div>
+            `, 'max-w-3xl');
+        };
+
+        window.openAddCategoryModal = (catId = null) => {
+            const existing = catId ? window.appState.categories.find(c => c.id === catId) : null;
+            const isPositive = existing ? existing.defaultStars > 0 : true;
+            const initialStars = existing ? existing.defaultStars : 1;
+            const emojis = ['📚', '🎯', '🙋‍♂️', '🤝', '🌟', '🏆', '🗣️', '🤬', '📝', '📱', '👀', '⏰', '⚠️'];
+
+            openModal(`
+                <div class="p-6">
+                    <div class="flex items-center justify-between pb-3 border-b border-slate-100">
+                        <h3 class="text-lg font-extrabold text-slate-900">${existing ? 'Chỉnh sửa Hành vi' : 'Thêm Hành vi & Điểm Sao Mới'}</h3>
+                        <button onclick="closeModal()" class="text-slate-400 hover:text-slate-600"><i class="fa-solid fa-xmark text-xl"></i></button>
+                    </div>
+                    <form onsubmit="saveCategoryForm(event, '${catId || ''}')" class="space-y-4 mt-4">
+                        <!-- Quick Type Toggle -->
+                        <div>
+                            <label class="block text-xs font-bold text-slate-600 uppercase mb-1.5">Loại hành vi *</label>
+                            <div class="grid grid-cols-2 gap-2">
+                                <button type="button" id="btn-cat-good" onclick="setCategoryFormType('positive')"
+                                    class="py-2.5 px-3 rounded-xl border text-xs font-extrabold transition flex items-center justify-center gap-1.5 ${isPositive ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm' : 'bg-white text-slate-600 border-slate-200 hover:bg-emerald-50'}">
+                                    <i class="fa-solid fa-circle-plus"></i> Hành vi tốt (+1)
+                                </button>
+                                <button type="button" id="btn-cat-bad" onclick="setCategoryFormType('negative')"
+                                    class="py-2.5 px-3 rounded-xl border text-xs font-extrabold transition flex items-center justify-center gap-1.5 ${!isPositive ? 'bg-rose-600 text-white border-rose-600 shadow-sm' : 'bg-white text-slate-600 border-slate-200 hover:bg-rose-50'}">
+                                    <i class="fa-solid fa-circle-minus"></i> Hành vi xấu (-1)
+                                </button>
+                            </div>
+                        </div>
+
+                        <div>
+                            <label class="block text-xs font-bold text-slate-600 uppercase mb-1">Tên hành vi / tiêu chí *</label>
+                            <input type="text" id="cat-name" required value="${escapeHtml(existing?.name || '')}" placeholder="VD: Đạt 10 điểm kiểm tra, Ngủ gật trong giờ..."
+                                class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:ring-2 focus:ring-indigo-500 outline-none">
+                        </div>
+
+                        <div class="grid grid-cols-2 gap-4">
+                            <div>
+                                <label class="block text-xs font-bold text-slate-600 uppercase mb-1">Số sao cộng/trừ (+/-) *</label>
+                                <input type="number" id="cat-stars" required value="${initialStars}"
+                                    class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm font-extrabold text-center text-amber-600">
+                                <p class="text-[11px] text-slate-400 mt-1">Nhập số dương (+1, +2...) hoặc số âm (-1, -2...)</p>
+                            </div>
+                            <div>
+                                <label class="block text-xs font-bold text-slate-600 uppercase mb-1">Biểu tượng (Emoji)</label>
+                                <input type="text" id="cat-icon" value="${escapeHtml(existing?.icon || (isPositive ? '🌟' : '⚠️'))}"
+                                    class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm text-center">
+                                <div class="flex flex-wrap gap-1 mt-1.5">
+                                    ${emojis.map(em => `<button type="button" onclick="document.getElementById('cat-icon').value='${em}'" class="text-sm hover:scale-125 transition">${em}</button>`).join('')}
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="flex justify-end gap-2 pt-3 border-t border-slate-100">
+                            <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold">Hủy</button>
+                            <button type="submit" class="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow">Lưu Hành vi</button>
+                        </div>
+                    </form>
+                </div>
+            `, 'max-w-md');
+        };
+
+        window.setCategoryFormType = (type) => {
+            const goodBtn = document.getElementById('btn-cat-good');
+            const badBtn = document.getElementById('btn-cat-bad');
+            const starsInput = document.getElementById('cat-stars');
+            const iconInput = document.getElementById('cat-icon');
+            const currentVal = Math.abs(parseInt(starsInput.value, 10) || 1);
+
+            if (type === 'positive') {
+                goodBtn.className = 'py-2.5 px-3 rounded-xl border text-xs font-extrabold transition flex items-center justify-center gap-1.5 bg-emerald-600 text-white border-emerald-600 shadow-sm';
+                badBtn.className = 'py-2.5 px-3 rounded-xl border text-xs font-extrabold transition flex items-center justify-center gap-1.5 bg-white text-slate-600 border-slate-200 hover:bg-rose-50';
+                starsInput.value = currentVal;
+                if (iconInput.value === '⚠️') iconInput.value = '🌟';
+            } else {
+                badBtn.className = 'py-2.5 px-3 rounded-xl border text-xs font-extrabold transition flex items-center justify-center gap-1.5 bg-rose-600 text-white border-rose-600 shadow-sm';
+                goodBtn.className = 'py-2.5 px-3 rounded-xl border text-xs font-extrabold transition flex items-center justify-center gap-1.5 bg-white text-slate-600 border-slate-200 hover:bg-emerald-50';
+                starsInput.value = -currentVal;
+                if (iconInput.value === '🌟') iconInput.value = '⚠️';
+            }
+        };
+
+        window.saveCategoryForm = async (e, catId) => {
+            e.preventDefault();
+            const name = document.getElementById('cat-name').value.trim();
+            const defaultStars = parseInt(document.getElementById('cat-stars').value, 10);
+            const icon = document.getElementById('cat-icon').value.trim() || (defaultStars >= 0 ? '⭐' : '⚠️');
+            if (!name || isNaN(defaultStars) || defaultStars === 0) {
+                showToast('Vui lòng nhập tên hành vi và số sao khác 0!', 'warning');
+                return;
+            }
+
+            const payload = {
+                name,
+                defaultStars,
+                icon,
+                type: defaultStars > 0 ? 'positive' : 'negative'
+            };
+
+            try {
+                if (catId) {
+                    await updateDoc(userDoc('categories', catId), payload);
+                    showToast('Đã cập nhật hành vi thành công!', 'success');
+                } else {
+                    await addDoc(userCollection('categories'), payload);
+                    showToast(`Đã thêm hành vi "${name}" (${defaultStars > 0 ? '+' + defaultStars : defaultStars} sao)!`, 'success');
+                }
+                closeModal();
+            } catch (err) {
+                showToast('Lỗi lưu hành vi: ' + err.message, 'error');
+            }
+        };
+
+        window.deleteCategory = async (catId, reopenManager = false) => {
+            try {
+                await deleteDoc(userDoc('categories', catId));
+                showToast('Đã xóa danh mục hành vi.', 'info');
+                if (reopenManager) {
+                    setTimeout(() => openManageCategoriesModal(), 150);
+                }
+            } catch (err) {
+                showToast('Lỗi: ' + err.message, 'error');
+            }
+        };
+
+        window.resetToDefaultCategories = async () => {
+            try {
+                const batch = writeBatch(db);
+                // Xóa các danh mục hiện tại
+                window.appState.categories.forEach(c => {
+                    batch.delete(userDoc('categories', c.id));
+                });
+                // Nạp lại bộ danh mục chuẩn mới (+1 / -1)
+                DEFAULT_CATEGORIES.forEach(cat => {
+                    batch.set(userDoc('categories', cat.id), cat);
+                });
+                batch.set(userDoc('config', 'main'), { ruleVersion: 'v2_plus1_minus1' }, { merge: true });
+                await batch.commit();
+                showToast('Đã cập nhật bộ quy tắc hành vi chuẩn mới (+1 / -1)!', 'success');
+                closeModal();
+            } catch (err) {
+                showToast('Lỗi cập nhật danh mục: ' + err.message, 'error');
             }
         };
 
@@ -2527,7 +2869,6 @@
             `;
         }
 
-        // Helper to match flexible Vietnamese/English Excel column headers
         function pickColumnValue(rowObj, candidateKeys) {
             const keys = Object.keys(rowObj);
             for (const cand of candidateKeys) {
@@ -2540,7 +2881,6 @@
             return '';
         }
 
-        // Excel Validation Logic
         function validateExcelRows() {
             const existingCodes = new Set(getActiveStudents().map(s => (s.studentCode || '').toLowerCase()));
             const seenInFile = new Set();
@@ -2674,7 +3014,6 @@
                 let importedGradesCount = 0;
 
                 if (window.appState.excelImportType === 'students') {
-                    // Auto-create missing classes if needed
                     const classMap = {};
                     getActiveClasses().forEach(c => { classMap[c.name.toLowerCase()] = c.id; });
 
@@ -2705,7 +3044,6 @@
                             createdAt: now
                         });
 
-                        // Also import optional exam scores included in the student Excel file
                         if (row.score1 !== '' && row.score1 !== null && !isNaN(row.score1)) {
                             const gr1Ref = doc(userCollection('grades'));
                             batch.set(gr1Ref, {
@@ -2767,7 +3105,6 @@
             }
         };
 
-        // Excel Template Downloads & Exports
         window.downloadStudentExcelTemplate = () => {
             const ws = XLSX.utils.json_to_sheet([
                 { 'Mã HS': 'HS801', 'Họ và tên': 'Trần Minh Quân', 'Tên lớp': 'Lớp 8A1', 'Điểm kiểm tra 1': 9.0, 'Điểm kiểm tra 2': 9.5, 'Học kỳ': 'Học kỳ 1', 'Ghi chú': 'Lớp trưởng' },
@@ -3003,24 +3340,33 @@
 
                         <!-- Customize Behaviour Categories -->
                         <div class="bg-white rounded-2xl border border-slate-100 shadow-sm p-6 space-y-4">
-                            <div class="flex items-center justify-between border-b border-slate-100 pb-3">
-                                <h3 class="font-extrabold text-slate-900">Danh mục Hành vi & Điểm Sao</h3>
-                                <button onclick="openAddCategoryModal()" class="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold">
-                                    + Thêm Danh mục
-                                </button>
+                            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                                <div>
+                                    <h3 class="font-extrabold text-slate-900">Danh mục Hành vi & Điểm Sao</h3>
+                                    <p class="text-[11px] text-slate-500">Hành vi tốt (+1), Hành vi xấu (-1) & tùy chỉnh riêng</p>
+                                </div>
+                                <div class="flex items-center gap-1.5">
+                                    <button onclick="resetToDefaultCategories()" class="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-amber-50 text-slate-700 text-xs font-bold" title="Khôi phục bộ chuẩn +1/-1">
+                                        <i class="fa-solid fa-rotate-left"></i> Bộ chuẩn
+                                    </button>
+                                    <button onclick="openAddCategoryModal()" class="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold">
+                                        + Thêm Hành vi
+                                    </button>
+                                </div>
                             </div>
-                            <div class="space-y-2 max-h-64 overflow-y-auto pr-1">
+                            <div class="space-y-2 max-h-72 overflow-y-auto pr-1">
                                 ${categories.map(c => `
                                     <div class="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 border border-slate-100 text-xs">
-                                        <div class="flex items-center gap-2">
-                                            <span class="text-base">${c.icon || '⭐'}</span>
-                                            <span class="font-bold text-slate-800">${escapeHtml(c.name)}</span>
+                                        <div class="flex items-center gap-2 min-w-0 pr-2">
+                                            <span class="text-base shrink-0">${c.icon || '⭐'}</span>
+                                            <span class="font-bold text-slate-800 truncate">${escapeHtml(c.name)}</span>
                                         </div>
-                                        <div class="flex items-center gap-2">
+                                        <div class="flex items-center gap-1.5 shrink-0">
                                             <span class="px-2 py-0.5 rounded font-extrabold ${c.defaultStars >= 0 ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'}">
                                                 ${c.defaultStars > 0 ? '+' + c.defaultStars : c.defaultStars} ⭐
                                             </span>
-                                            <button onclick="deleteCategory('${c.id}')" class="text-slate-400 hover:text-rose-600"><i class="fa-solid fa-trash"></i></button>
+                                            <button onclick="openAddCategoryModal('${c.id}')" title="Sửa" class="p-1 text-slate-400 hover:text-indigo-600"><i class="fa-solid fa-pen"></i></button>
+                                            <button onclick="deleteCategory('${c.id}')" title="Xóa" class="p-1 text-slate-400 hover:text-rose-600"><i class="fa-solid fa-trash"></i></button>
                                         </div>
                                     </div>
                                 `).join('')}
@@ -3040,67 +3386,6 @@
                     currentAcademicYear: document.getElementById('set-year').value.trim()
                 }, { merge: true });
                 showToast('Đã cập nhật cấu hình năm học!', 'success');
-            } catch (err) {
-                showToast('Lỗi: ' + err.message, 'error');
-            }
-        };
-
-        window.openAddCategoryModal = () => {
-            openModal(`
-                <div class="p-6">
-                    <div class="flex items-center justify-between pb-3 border-b border-slate-100">
-                        <h3 class="text-lg font-extrabold text-slate-900">Thêm Danh mục Hành vi Mới</h3>
-                        <button onclick="closeModal()" class="text-slate-400 hover:text-slate-600"><i class="fa-solid fa-xmark text-xl"></i></button>
-                    </div>
-                    <form onsubmit="saveNewCategory(event)" class="space-y-4 mt-4">
-                        <div>
-                            <label class="block text-xs font-bold text-slate-600 uppercase mb-1">Tên hành vi / tiêu chí *</label>
-                            <input type="text" id="cat-name" required placeholder="VD: Giữ gìn vệ sinh lớp học..."
-                                class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm">
-                        </div>
-                        <div class="grid grid-cols-2 gap-4">
-                            <div>
-                                <label class="block text-xs font-bold text-slate-600 uppercase mb-1">Số sao mặc định (+/-) *</label>
-                                <input type="number" id="cat-stars" required value="2"
-                                    class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm font-bold">
-                            </div>
-                            <div>
-                                <label class="block text-xs font-bold text-slate-600 uppercase mb-1">Biểu tượng (Emoji)</label>
-                                <input type="text" id="cat-icon" value="🌟"
-                                    class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm text-center">
-                            </div>
-                        </div>
-                        <div class="flex justify-end gap-2 pt-3 border-t border-slate-100">
-                            <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold">Hủy</button>
-                            <button type="submit" class="px-5 py-2 rounded-xl bg-amber-500 text-white text-xs font-bold">Thêm Danh mục</button>
-                        </div>
-                    </form>
-                </div>
-            `, 'max-w-md');
-        };
-
-        window.saveNewCategory = async (e) => {
-            e.preventDefault();
-            const name = document.getElementById('cat-name').value.trim();
-            const defaultStars = parseInt(document.getElementById('cat-stars').value, 10);
-            const icon = document.getElementById('cat-icon').value.trim() || '⭐';
-            if (!name || isNaN(defaultStars) || defaultStars === 0) return;
-
-            try {
-                await addDoc(userCollection('categories'), {
-                    name, defaultStars, icon, type: defaultStars > 0 ? 'positive' : 'negative'
-                });
-                showToast('Đã thêm danh mục hành vi mới!', 'success');
-                closeModal();
-            } catch (err) {
-                showToast('Lỗi: ' + err.message, 'error');
-            }
-        };
-
-        window.deleteCategory = async (catId) => {
-            try {
-                await deleteDoc(userDoc('categories', catId));
-                showToast('Đã xóa danh mục.', 'info');
             } catch (err) {
                 showToast('Lỗi: ' + err.message, 'error');
             }
@@ -3187,13 +3472,11 @@
         window.executeRestorePayload = async (payload) => {
             try {
                 const batch = writeBatch(db);
-                // Clear existing collections
                 window.appState.classes.forEach(d => batch.delete(userDoc('classes', d.id)));
                 window.appState.students.forEach(d => batch.delete(userDoc('students', d.id)));
                 window.appState.starTransactions.forEach(d => batch.delete(userDoc('starTransactions', d.id)));
                 window.appState.grades.forEach(d => batch.delete(userDoc('grades', d.id)));
 
-                // Restore from payload
                 (payload.classes || []).forEach(item => {
                     const { id, ...data } = item;
                     batch.set(userDoc('classes', id || crypto.randomUUID()), data);
